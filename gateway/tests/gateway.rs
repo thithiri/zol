@@ -441,3 +441,32 @@ fn operators_on_different_chains_halt() {
         assert!(n.halted().unwrap().is_none());
     }
 }
+
+#[test]
+fn a_one_block_reorg_at_early_depth_one_does_not_halt() {
+    // Testnet credits at early depth 1. Operators polling a moment apart see
+    // either side of an ordinary one-block reorg; that must not halt them.
+    let mut w = World::new();
+    for n in &mut w.nodes {
+        n.cfg.depths.early = 1;
+    }
+    w.mine(30);
+    w.nodes[2].apply(&ChainEvent::Rewind { to_height: 29 }, w.ledger.env.now).unwrap();
+    w.nodes[2].apply(&ChainEvent::Block { height: 30, hash: block_hash(30, 9) }, w.ledger.env.now).unwrap();
+    let reports: Vec<_> = w.nodes.iter().map(|n| n.chain_report().unwrap().unwrap()).collect();
+    assert_eq!(reports[0].0, 28, "compared at MIN_AGREEMENT_DEPTH, not the tip");
+    for n in &w.nodes {
+        n.check_agreement(&reports).unwrap();
+        assert!(n.halted().unwrap().is_none());
+    }
+    // A fork as deep as the agreement depth still halts.
+    w.nodes[2].apply(&ChainEvent::Rewind { to_height: 27 }, w.ledger.env.now).unwrap();
+    for h in 28..=30 {
+        w.nodes[2].apply(&ChainEvent::Block { height: h, hash: block_hash(h, 9) }, w.ledger.env.now).unwrap();
+    }
+    let reports: Vec<_> = w.nodes.iter().map(|n| n.chain_report().unwrap().unwrap()).collect();
+    for n in &w.nodes {
+        n.check_agreement(&reports).unwrap();
+        assert!(n.halted().unwrap().unwrap().contains("ChainDisagreement { height: 28 }"));
+    }
+}

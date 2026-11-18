@@ -312,6 +312,26 @@ Browsers on the public devnet RPC hit "Connection rate limits exceeded" too, fro
 - **Risk:** a one-block reorg can undo a deposit already credited early. The float absorbs it, as with any early credit, and only deposits within the float are credited early.
 - All three operators must use the same depths: each decides from its own scan, and a credit needs 2 of 3.
 
+### The ChainDisagreement halt (2026-10-12 to 2026-11-18)
+
+- **What happened.** Operators compare chains every round at early depth. At early depth 1
+  that is each node's tip, and operators that poll a moment apart see either side of an
+  ordinary one-block reorg. All three gateways halted with `ChainDisagreement` between
+  2026-10-12 14:40 UTC and 2026-10-13 (heights 4492459, 4493960, 4494197), 7½ hours after
+  the change to early 1. Nothing was credited or paid until 2026-11-18. The status alert fired
+  the whole time.
+- **Checked before clearing.** Every operator's `gateway.db` held the canonical block at all
+  three heights (`blocks.hash` is stored byte-reversed from `getblockhash`), so no fork remained.
+- **Fix.** Chain agreement now compares at `max(early, MIN_AGREEMENT_DEPTH)` = 3 blocks
+  (`gateway/src/node.rs`). Credits still come after 1 block; a fork 3 blocks deep still halts.
+- **Clearing a halt.** A halt is sticky, through restarts. Once its cause is gone, on every
+  operator:
+
+  ```sh
+  sudo -u zol zol-gateway halt show  --config /home/zol/ops/op0/serve.json
+  sudo -u zol zol-gateway halt clear --config /home/zol/ops/op0/serve.json
+  ```
+
 ### Testnet depths (2026-10-11): early 3, full 60, payout 60
 
 - **The float caps early credits.** Before full depth, credits must fit the vault's float (the genesis float, 5,000,000 here). At 300 blocks (about 2 h) for full depth, five 0.01 TAZ deposits within two hours (bankroll top-ups plus tests) used the whole float. A player's sixth deposit then waited about 75 minutes.

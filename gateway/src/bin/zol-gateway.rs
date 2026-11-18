@@ -5,6 +5,7 @@
 //!   zol-gateway dkg --config serve.json --ceremony <id>   (on every host at once)
 //!   zol-gateway serve --config serve.json
 //!   zol-gateway held list|release --config serve.json ...
+//!   zol-gateway halt show|clear --config serve.json
 //!   zol-gateway run --config gateway.json
 
 use std::collections::BTreeMap;
@@ -62,6 +63,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: HeldCmd,
     },
+    /// This operator's halt: show the reason, or clear it after recovery.
+    /// A halt is sticky; clear it on every operator once the cause is gone.
+    Halt {
+        #[command(subcommand)]
+        cmd: HaltCmd,
+    },
     /// Run one operator on this host (multi-host deployment).
     Serve {
         #[arg(long)]
@@ -99,6 +106,36 @@ enum HeldCmd {
         #[arg(long)]
         to: String,
     },
+}
+
+#[derive(Subcommand)]
+enum HaltCmd {
+    /// Print the halt reason, or "not halted".
+    Show {
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Clear the halt. Check the cause is gone first (docs/ops/halts.md).
+    Clear {
+        #[arg(long)]
+        config: PathBuf,
+    },
+}
+
+fn halt(cmd: HaltCmd) -> Result<(), BoxErr> {
+    let (HaltCmd::Show { config } | HaltCmd::Clear { config }) = &cmd;
+    let cfg: zol_gateway::serve::ServeConfig = serde_json::from_str(&std::fs::read_to_string(config)?)?;
+    let store = Store::open(cfg.store.to_str().ok_or("store path")?)?;
+    let reason = store.meta("halt")?.map(|v| String::from_utf8_lossy(&v).into_owned());
+    match (cmd, reason) {
+        (_, None) => println!("{}: not halted", cfg.name),
+        (HaltCmd::Show { .. }, Some(r)) => println!("{}: halted: {r}", cfg.name),
+        (HaltCmd::Clear { .. }, Some(r)) => {
+            store.del_meta("halt")?;
+            println!("{}: cleared halt: {r}", cfg.name);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -336,6 +373,7 @@ fn main() -> Result<(), BoxErr> {
         Cmd::Dkg { config, ceremony, timeout_secs } => dkg_over_peers(&config, ceremony, timeout_secs),
         Cmd::Run { config, rounds } => run(&config, rounds),
         Cmd::Held { cmd } => held(cmd),
+        Cmd::Halt { cmd } => halt(cmd),
         Cmd::Serve { config } => {
             let cfg: zol_gateway::serve::ServeConfig = serde_json::from_str(&std::fs::read_to_string(&config)?)?;
             let name = cfg.name.clone();

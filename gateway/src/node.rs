@@ -67,6 +67,11 @@ impl std::fmt::Display for HaltReason {
 /// Maps a session key to the diversifier index of its vault receiver.
 pub type SessionIndex = Box<dyn Fn(&[u8; 32]) -> u128 + Send + Sync>;
 
+/// Fewest confirmations at which operators compare their chains (see
+/// [`Node::agreement_depth`]). A shallower reorg is ordinary, and nodes that
+/// poll a moment apart can see either side of it.
+pub const MIN_AGREEMENT_DEPTH: u32 = 3;
+
 /// Per-app runtime data on a node.
 pub struct AppRuntime {
     pub program: Pubkey,
@@ -187,22 +192,30 @@ impl Node {
         Ok(())
     }
 
-    /// This node's report for chain agreement: the block it holds at early
+    /// Depth at which operators compare chains: early depth, but never less than
+    /// [`MIN_AGREEMENT_DEPTH`]. At early depth 1 the compared block is each
+    /// node's tip, and operators that poll a moment apart across an ordinary
+    /// one-block reorg see different tips; that halted the testnet on 2026-10-12.
+    pub fn agreement_depth(&self) -> u32 {
+        self.cfg.depths.early.max(MIN_AGREEMENT_DEPTH)
+    }
+
+    /// This node's report for chain agreement: the block it holds at agreement
     /// depth below its tip. Operators exchange these (signed with their guardian
     /// keys) every round.
     pub fn chain_report(&self) -> Result<Option<(u32, [u8; 32])>> {
         let Some(tip) = self.store.tip()? else { return Ok(None) };
-        let h = tip.saturating_sub(self.cfg.rule().blocks(self.cfg.depths.early, tip).saturating_sub(1));
+        let h = tip.saturating_sub(self.cfg.rule().blocks(self.agreement_depth(), tip).saturating_sub(1));
         Ok(self.store.block(h)?.map(|hash| (h, hash)))
     }
 
     /// Halts if a peer reports a different block at a height this node also
-    /// holds at early depth or deeper (design "Global halt": signers' nodes
+    /// holds at agreement depth or deeper (design "Global halt": signers' nodes
     /// disagree on the chain).
     pub fn check_agreement(&self, peer_reports: &[(u32, [u8; 32])]) -> Result<()> {
         let Some(tip) = self.store.tip()? else { return Ok(()) };
         for (h, hash) in peer_reports {
-            if self.cfg.rule().confirmations(*h, tip) < self.cfg.depths.early {
+            if self.cfg.rule().confirmations(*h, tip) < self.agreement_depth() {
                 continue;
             }
             if let Some(mine) = self.store.block(*h)? {
