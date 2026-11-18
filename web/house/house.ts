@@ -377,7 +377,8 @@ export class House {
     }
     g.updated = Date.now();
     this.store.put(g);
-    if (g.state !== "seated") throw new HouseError(409, g.error ?? g.state);
+    // A join that also started the table (startsInJoin) is just as successful as one that seated.
+    if (g.state !== "seated" && g.state !== "started") throw new HouseError(409, g.error ?? g.state);
     return this.game(id);
   }
 
@@ -456,7 +457,16 @@ export class House {
       }
       case "in_rollup": {
         const [ti, pi] = await this.er.getMultipleAccountsInfo([table, pot]);
-        if (!ti || !pi) return; // not cloned into the rollup yet
+        if (!ti || !pi) {
+          // Either not cloned into the rollup yet, or the rollup's closer finished the table and
+          // it is already gone, with the pot back on Solana: then there is no "Finished" table
+          // left to see, so follow the pot home instead of waiting for it forever.
+          if (!ti && (await this.base.getAccountInfo(pot))?.owner.equals(this.cf.p.ledger)) {
+            g.state = "finishing";
+            g.events.push({ step: `table closed in the rollup after ${rounds(g)}; it returns to Solana`, t: now(), chain: "rollup" });
+          }
+          return;
+        }
         const t = decodeTable(ti.data);
         // An Up/Down bet just past its expiry: settle at once. The program only takes a price
         // published within 2 s of the expiry, so prompt settlement keeps bets from voiding.

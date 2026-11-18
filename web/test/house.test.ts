@@ -99,4 +99,23 @@ describe("fund me", () => {
     await expect(h.fund("xyz", "ip")).rejects.toThrow(/32-byte hex/);
     await expect(h.fund(s(9), "ip", "not a memo")).rejects.toThrow(/ZOL1 text/);
   });
+
+  it("follows a table home when the rollup's closer already removed it", async () => {
+    const store = new MemoryStore();
+    const h = new House(cfg, House.sessionFromSeedHex("44".repeat(32)), feePayer, store, http) as any;
+    const g = { id: "cd".repeat(32), player: player.publicKey.toBase58(), stake: "99700", state: "in_rollup", created: 0, updated: 0, events: [], rounds: 10, game: "coinflip" } as any;
+    const ledger = new PublicKey(cfg.ledger);
+    let potOwner: PublicKey | null = null;
+    h.er = { getMultipleAccountsInfo: async () => [null, null] };
+    h.base = { getAccountInfo: async () => (potOwner ? { owner: potOwner } : null) };
+    // Not cloned into the rollup yet (the pot is still delegated): keep waiting.
+    potOwner = new PublicKey("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
+    await h.step(g);
+    expect(g.state).toBe("in_rollup");
+    // Table gone and the pot back with the ledger: the closer finished it.
+    potOwner = ledger;
+    await h.step(g);
+    expect(g.state).toBe("finishing");
+    expect(g.events.at(-1).step).toMatch(/closed in the rollup/);
+  });
 });
