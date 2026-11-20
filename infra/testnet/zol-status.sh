@@ -36,9 +36,11 @@ for i in 0 1 2; do
   h=$(curl -s -m 15 http://127.0.0.1:870$i/health)
   ok=$(echo "$h" | j 'd.get("ok")')
   halted=$(echo "$h" | j 'd.get("halted")')
+  # A pause (open chain disagreement) clears itself, or becomes a halt after 3 minutes: shown, not a problem.
+  paused=$(echo "$h" | j 'd.get("paused")')
   [ "$ok" != "True" ] && problems+=("gateway$i: down")
   [ -n "$halted" ] && [ "$halted" != "None" ] && problems+=("gateway$i: HALTED $halted")
-  gateways+=("{\"op\":$i,\"ok\":$([ "$ok" = True ] && echo true || echo false),\"halted\":$([ "$halted" = None ] || [ -z "$halted" ] && echo null || echo "\"$halted\"")}")
+  gateways+=("{\"op\":$i,\"ok\":$([ "$ok" = True ] && echo true || echo false),\"halted\":$([ "$halted" = None ] || [ -z "$halted" ] && echo null || echo "\"$halted\""),\"paused\":$([ "$paused" = None ] || [ -z "$paused" ] && echo null || echo "\"$paused\"")}")
 done
 fails=$(journalctl -u 'zol-gateway@*' --since '-15min' --no-pager 2>/dev/null | grep -c 'tick:')
 [ "$fails" -gt 20 ] && problems+=("gateways: $fails failed polls in 15 min")

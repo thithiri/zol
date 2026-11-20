@@ -270,7 +270,17 @@ fn tick(cfg: &ServeConfig, local: &SharedPeer, ledger: &mut RpcLedger, pubkeys: 
     }
     // Chain agreement with every reachable peer.
     let reports = rounds::chain_reports(&mut peers);
-    local.0.lock().map_err(|_| "poisoned")?.node.check_agreement(&reports).map_err(|e| e.to_string())?;
+    {
+        let g = local.0.lock().map_err(|_| "poisoned")?;
+        let was = g.node.paused().map_err(|e| e.to_string())?.is_some();
+        let at = g.node.check_agreement(&reports, now).map_err(|e| e.to_string())?;
+        let is = g.node.paused().map_err(|e| e.to_string())?.is_some();
+        match (was, is) {
+            (false, true) => eprintln!("[{}] chain disagreement at {}: paused until the operators agree", cfg.name, at.unwrap_or(0)),
+            (true, false) => eprintln!("[{}] operators agree again: resumed", cfg.name),
+            _ => {}
+        }
+    }
 
     if !pin.ok() {
         return Ok(()); // no rounds: nothing is attested or spent

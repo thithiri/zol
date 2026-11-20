@@ -8,7 +8,7 @@ use common::*;
 use ed25519_dalek::SigningKey;
 use zol_gateway::chain::{ChainEvent, Scope};
 use zol_gateway::ledger::Ledger;
-use zol_gateway::node::{GenesisProblem, GuardAction, HaltReason};
+use zol_gateway::node::{GenesisProblem, GuardAction, HaltReason, DISAGREEMENT_HALT_SECS};
 use zol_gateway::reconcile::Mismatch;
 use zol_gateway::store::NoteState;
 use zol_ledger::state::{AppState, DepositState};
@@ -418,7 +418,7 @@ fn guardians_cancel_an_activation_without_a_valid_genesis_head() {
 }
 
 #[test]
-fn operators_on_different_chains_halt() {
+fn operators_on_different_chains_pause_then_halt() {
     let mut w = World::new();
     w.mine(30);
     // Operator 2's node followed a different fork from height 15.
@@ -428,45 +428,100 @@ fn operators_on_different_chains_halt() {
     }
     let reports: Vec<_> = w.nodes.iter().map(|n| n.chain_report().unwrap().unwrap()).collect();
     assert_eq!(reports[0].0, 21);
+    let t0 = w.ledger.env.now;
+    // At once: every node pauses (signs nothing), none halts yet.
     for n in &w.nodes {
-        n.check_agreement(&reports).unwrap();
-        assert!(n.halted().unwrap().unwrap().contains("ChainDisagreement"));
+        assert_eq!(n.check_agreement(&reports, t0).unwrap(), Some(21));
+        assert!(n.halted().unwrap().is_none());
+        assert!(n.stopped().unwrap().unwrap().starts_with("paused: ChainDisagreement"));
     }
-    // Agreeing operators do not halt.
+    // Still disagreeing just short of the window: still only paused.
+    for n in &w.nodes {
+        n.check_agreement(&reports, t0 + DISAGREEMENT_HALT_SECS - 1).unwrap();
+        assert!(n.halted().unwrap().is_none());
+    }
+    // Still disagreeing after it: a sticky halt.
+    for n in &w.nodes {
+        n.check_agreement(&reports, t0 + DISAGREEMENT_HALT_SECS).unwrap();
+        assert!(n.halted().unwrap().unwrap().contains("ChainDisagreement { height: 21 }"));
+    }
+    // Agreeing operators neither pause nor halt.
     let mut w = World::new();
     w.mine(30);
     let reports: Vec<_> = w.nodes.iter().map(|n| n.chain_report().unwrap().unwrap()).collect();
     for n in &w.nodes {
-        n.check_agreement(&reports).unwrap();
-        assert!(n.halted().unwrap().is_none());
+        assert_eq!(n.check_agreement(&reports, w.ledger.env.now).unwrap(), None);
+        assert!(n.stopped().unwrap().is_none());
     }
 }
 
 #[test]
-fn a_one_block_reorg_at_early_depth_one_does_not_halt() {
-    // Testnet credits at early depth 1. Operators polling a moment apart see
-    // either side of an ordinary one-block reorg; that must not halt them.
+fn a_reorg_seen_a_moment_apart_pauses_and_resumes() {
+    // The testnet's 2026-11-19 halt, replayed: at early depth 1, a 3-block branch
+    // (heights 28..=30) briefly led and lost. Operator 2 still held it when the
+    // reports went out; the others had already switched back.
     let mut w = World::new();
     for n in &mut w.nodes {
         n.cfg.depths.early = 1;
     }
     w.mine(30);
+    // A one-block difference at the tip is never compared.
     w.nodes[2].apply(&ChainEvent::Rewind { to_height: 29 }, w.ledger.env.now).unwrap();
     w.nodes[2].apply(&ChainEvent::Block { height: 30, hash: block_hash(30, 9) }, w.ledger.env.now).unwrap();
     let reports: Vec<_> = w.nodes.iter().map(|n| n.chain_report().unwrap().unwrap()).collect();
     assert_eq!(reports[0].0, 28, "compared at MIN_AGREEMENT_DEPTH, not the tip");
     for n in &w.nodes {
-        n.check_agreement(&reports).unwrap();
-        assert!(n.halted().unwrap().is_none());
+        assert_eq!(n.check_agreement(&reports, w.ledger.env.now).unwrap(), None);
+        assert!(n.stopped().unwrap().is_none());
     }
-    // A fork as deep as the agreement depth still halts.
+    // Three blocks deep: everyone pauses.
     w.nodes[2].apply(&ChainEvent::Rewind { to_height: 27 }, w.ledger.env.now).unwrap();
     for h in 28..=30 {
         w.nodes[2].apply(&ChainEvent::Block { height: h, hash: block_hash(h, 9) }, w.ledger.env.now).unwrap();
     }
+    let t0 = w.ledger.env.now;
     let reports: Vec<_> = w.nodes.iter().map(|n| n.chain_report().unwrap().unwrap()).collect();
     for n in &w.nodes {
-        n.check_agreement(&reports).unwrap();
-        assert!(n.halted().unwrap().unwrap().contains("ChainDisagreement { height: 28 }"));
+        assert_eq!(n.check_agreement(&reports, t0).unwrap(), Some(28));
+        assert!(n.paused().unwrap().is_some());
     }
+    // Operator 2 follows the reorg back a few seconds later: everyone resumes, no halt.
+    w.nodes[2].apply(&ChainEvent::Rewind { to_height: 27 }, w.ledger.env.now).unwrap();
+    for h in 28..=30 {
+        w.nodes[2].apply(&ChainEvent::Block { height: h, hash: block_hash(h, 0) }, w.ledger.env.now).unwrap();
+    }
+    let reports: Vec<_> = w.nodes.iter().map(|n| n.chain_report().unwrap().unwrap()).collect();
+    for n in &w.nodes {
+        assert_eq!(n.check_agreement(&reports, t0 + 6).unwrap(), None);
+        assert!(n.stopped().unwrap().is_none(), "{:?}", n.stopped());
+    }
+}
+
+#[test]
+fn a_paused_operator_credits_nothing_until_it_resumes() {
+    let mut w = World::new();
+    w.mine(1);
+    w.genesis(1_500_000);
+    let a = memo(&sk(1), 10_000, [7; 43]);
+    w.mine(5);
+    w.deposit(&a.encode(), DENOM, None);
+    w.mine(9); // early depth (10)
+    // Every operator sees a disagreement: paused.
+    let bogus = [(w.height - 12, [0xEE; 32])];
+    for n in &w.nodes {
+        n.check_agreement(&bogus, w.ledger.env.now).unwrap();
+    }
+    // The coordinator refuses to run a round, as when halted, and the others refuse to sign.
+    let mut s = w.session;
+    let r = zol_gateway::node::coordinate(&mut w.nodes, 0, &w.pubkeys.clone(), 2, &mut w.ledger, &mut s, &mut rand::rngs::OsRng);
+    assert!(matches!(&r, Err(e) if e.to_string().contains("paused")), "{r:?}");
+    for n in &w.nodes {
+        assert!(n.own_statements(&w.ledger, &app_id()).is_err(), "a paused operator signs nothing");
+    }
+    // They agree again: the credit goes through.
+    let reports: Vec<_> = w.nodes.iter().map(|n| n.chain_report().unwrap().unwrap()).collect();
+    for n in &w.nodes {
+        n.check_agreement(&reports, w.ledger.env.now).unwrap();
+    }
+    assert_eq!(w.coordinate().credited.len(), 1);
 }

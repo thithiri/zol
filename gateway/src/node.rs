@@ -72,6 +72,10 @@ pub type SessionIndex = Box<dyn Fn(&[u8; 32]) -> u128 + Send + Sync>;
 /// poll a moment apart can see either side of it.
 pub const MIN_AGREEMENT_DEPTH: u32 = 3;
 
+/// How long operators may disagree on the chain, paused, before the pause
+/// becomes a sticky halt. A reorg seen a moment apart settles within a round.
+pub const DISAGREEMENT_HALT_SECS: i64 = 180;
+
 /// Per-app runtime data on a node.
 pub struct AppRuntime {
     pub program: Pubkey,
@@ -143,13 +147,36 @@ impl Node {
         Ok(())
     }
 
-    /// Operators clear a halt by hand after recovery.
+    /// Operators clear a halt by hand after recovery. Also drops an open chain
+    /// disagreement; if it is still real, the next round opens it again.
     pub fn clear_halt(&self) -> Result<()> {
+        self.store.del_meta("disagree")?;
         Ok(self.store.del_meta("halt")?)
     }
 
+    /// An open chain disagreement: this node signs nothing until the operators
+    /// agree again, and halts if they still disagree after
+    /// [`DISAGREEMENT_HALT_SECS`]. Unlike a halt, it clears itself.
+    pub fn paused(&self) -> Result<Option<String>> {
+        Ok(self.disagreement()?.map(|(h, since)| format!("{:?} since {since}", HaltReason::ChainDisagreement { height: h })))
+    }
+
+    fn disagreement(&self) -> Result<Option<(u32, i64)>> {
+        Ok(self.store.meta("disagree")?.filter(|v| v.len() == 12).map(|v| {
+            (u32::from_le_bytes(v[..4].try_into().unwrap()), i64::from_le_bytes(v[4..].try_into().unwrap()))
+        }))
+    }
+
+    /// Halted, or paused by an open chain disagreement: either way, sign nothing.
+    pub fn stopped(&self) -> Result<Option<String>> {
+        if let Some(h) = self.halted()? {
+            return Ok(Some(h));
+        }
+        Ok(self.paused()?.map(|p| format!("paused: {p}")))
+    }
+
     fn require_running(&self) -> Result<()> {
-        match self.halted()? {
+        match self.stopped()? {
             Some(r) => Err(NodeError::Halted(r)),
             None => Ok(()),
         }
@@ -209,22 +236,46 @@ impl Node {
         Ok(self.store.block(h)?.map(|hash| (h, hash)))
     }
 
-    /// Halts if a peer reports a different block at a height this node also
-    /// holds at agreement depth or deeper (design "Global halt": signers' nodes
-    /// disagree on the chain).
-    pub fn check_agreement(&self, peer_reports: &[(u32, [u8; 32])]) -> Result<()> {
-        let Some(tip) = self.store.tip()? else { return Ok(()) };
+    /// Compares peers' reports with this node's blocks at agreement depth or
+    /// deeper (design "Global halt": signers' nodes disagree on the chain).
+    ///
+    /// A disagreement pauses this node at once: it signs nothing while one is
+    /// open. Operators reading the chain a moment apart across a reorg disagree
+    /// briefly and then agree again, which closes the pause by itself (the
+    /// testnet halted twice that way). Only a disagreement that lasts
+    /// [`DISAGREEMENT_HALT_SECS`] becomes a sticky halt for an operator to look at.
+    /// Returns the height of the current disagreement, if any.
+    pub fn check_agreement(&self, peer_reports: &[(u32, [u8; 32])], now: i64) -> Result<Option<u32>> {
+        let Some(tip) = self.store.tip()? else { return Ok(None) };
+        let mut compared = false;
+        let mut mismatch = None;
         for (h, hash) in peer_reports {
             if self.cfg.rule().confirmations(*h, tip) < self.agreement_depth() {
                 continue;
             }
             if let Some(mine) = self.store.block(*h)? {
+                compared = true;
                 if mine != *hash {
-                    self.halt(HaltReason::ChainDisagreement { height: *h })?;
+                    mismatch = Some(*h);
                 }
             }
         }
-        Ok(())
+        match mismatch {
+            Some(h) => {
+                let since = self.disagreement()?.map_or(now, |(_, s)| s);
+                let mut v = h.to_le_bytes().to_vec();
+                v.extend_from_slice(&since.to_le_bytes());
+                self.store.set_meta("disagree", &v)?;
+                if now - since >= DISAGREEMENT_HALT_SECS {
+                    self.halt(HaltReason::ChainDisagreement { height: h })?;
+                }
+            }
+            // Agreement with at least one peer closes the pause; with no
+            // comparable report (peers unreachable or behind) it stays as it is.
+            None if compared => self.store.del_meta("disagree")?,
+            None => {}
+        }
+        Ok(mismatch)
     }
 
     /// Halts if the tip has not moved for `tip_stall_secs`.
@@ -573,7 +624,7 @@ pub fn coordinate<R: RngCore + CryptoRng>(
     _session: &mut u64,
     rng: &mut R,
 ) -> Result<Round> {
-    if let Some(h) = nodes[coordinator].halted()? {
+    if let Some(h) = nodes[coordinator].stopped()? {
         return Err(NodeError::Halted(h));
     }
     let net = nodes[coordinator].network();

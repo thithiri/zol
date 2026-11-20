@@ -312,7 +312,7 @@ Browsers on the public devnet RPC hit "Connection rate limits exceeded" too, fro
 - **Risk:** a one-block reorg can undo a deposit already credited early. The float absorbs it, as with any early credit, and only deposits within the float are credited early.
 - All three operators must use the same depths: each decides from its own scan, and a credit needs 2 of 3.
 
-### The ChainDisagreement halt (2026-10-12 to 2026-11-18)
+### The ChainDisagreement halts (2026-10-12 to 2026-11-18, and 2026-11-19)
 
 - **What happened.** Operators compare chains every round at early depth. At early depth 1
   that is each node's tip, and operators that poll a moment apart see either side of an
@@ -324,8 +324,21 @@ Browsers on the public devnet RPC hit "Connection rate limits exceeded" too, fro
   three heights (`blocks.hash` is stored byte-reversed from `getblockhash`), so no fork remained.
 - **Fix.** Chain agreement now compares at `max(early, MIN_AGREEMENT_DEPTH)` = 3 blocks
   (`gateway/src/node.rs`). Credits still come after 1 block; a fork 3 blocks deep still halts.
-- **Clearing a halt.** A halt is sticky, through restarts. Once its cause is gone, on every
-  operator:
+- **It happened again (2026-11-19 07:55 UTC to 2026-11-20 03:20).** During a burst of fast
+  testnet blocks (9–12 a minute), a 3-block branch (4638597–4638599) led briefly and lost.
+  The scanners' event logs show all three operators following the same two rewinds a moment
+  apart; op0 still held the branch when its report went out, so op1 and op2 halted at exactly
+  the new minimum depth. No fork remained. Comparing deeper only makes this rarer: operators
+  compare snapshots taken at slightly different moments.
+- **Fix: pause, then halt (2026-11-20).** A disagreement now **pauses** the operator at once: it
+  signs nothing (credits, payouts, refunds, coordinating) while one is open, and resumes by
+  itself when a round shows agreement with a peer. Only a disagreement that lasts
+  `DISAGREEMENT_HALT_SECS` (180 s) becomes the sticky `ChainDisagreement` halt. `/health` and
+  `zol-status` show `paused`; the gateway logs "paused until the operators agree" and
+  "resumed". While all operators read one Zakura node, a real fork can't show up here at all:
+  with independent nodes, it still stops signing at once.
+- **Clearing a halt.** A halt is sticky, through restarts. `halt clear` also drops an open
+  pause. Once its cause is gone, on every operator:
 
   ```sh
   sudo -u zol zol-gateway halt show  --config /home/zol/ops/op0/serve.json

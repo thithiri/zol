@@ -80,7 +80,7 @@ fn action_target(sizes: &[u32], needed: u32) -> u32 {
 
 /// This operator's plan for `app`'s next head transition, or why it waits.
 pub fn plan(node: &Node, ledger: &dyn Ledger, app: &AppId, now: i64) -> Result<std::result::Result<Planned, Wait>> {
-    if let Some(r) = node.halted()? {
+    if let Some(r) = node.stopped()? {
         return Err(NodeError::Halted(r));
     }
     let rt = &node.apps[app];

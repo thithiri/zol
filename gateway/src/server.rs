@@ -112,8 +112,8 @@ fn handle(st: &ServerState, req: &Request, body: &[u8]) -> Resp {
         return json(204, &());
     }
     if path == "/health" {
-        let halted = st.local.0.lock().ok().and_then(|g| g.node.halted().ok().flatten());
-        return json(200, &serde_json::json!({ "ok": true, "name": st.local.name(), "halted": halted }));
+        let (halted, paused) = st.local.0.lock().ok().map_or((None, None), |g| (g.node.halted().ok().flatten(), g.node.paused().ok().flatten()));
+        return json(200, &serde_json::json!({ "ok": true, "name": st.local.name(), "halted": halted, "paused": paused }));
     }
     if let Some(m) = path.strip_prefix("/peer/") {
         if *req.method() != Method::Post {

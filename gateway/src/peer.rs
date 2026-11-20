@@ -126,6 +126,9 @@ impl LocalPeer<'_> {
     }
 
     fn own_kind(&self, ledger: &dyn Ledger, target: &SpendTarget, now: i64) -> PResult<SignKind> {
+        if let Some(r) = self.node.stopped()? {
+            return Err(PeerError::Refused(format!("halted: {r}")));
+        }
         match target {
             SpendTarget::Payout { app } => match payout::plan(self.node, ledger, app, now)? {
                 Ok(p) => Ok(SignKind::Payout { plan: p.plan }),
@@ -235,7 +238,7 @@ impl Peer for LocalPeer<'_> {
     }
 
     fn refund_proposals(&mut self, ledger: &dyn Ledger) -> PResult<Vec<(SpendTarget, RefundProposal)>> {
-        if self.node.halted()?.is_some() {
+        if self.node.stopped()?.is_some() {
             return Ok(vec![]);
         }
         let mut out = Vec::new();

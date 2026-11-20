@@ -107,7 +107,7 @@ impl Cluster {
         let reports: Vec<(u32, [u8; 32])> =
             self.operators.iter().filter_map(|o| o.node.chain_report().ok().flatten()).collect();
         for op in &self.operators {
-            op.node.check_agreement(&reports)?;
+            op.node.check_agreement(&reports, now)?;
         }
         for op in &self.operators {
             if let Some(h) = op.node.halted()? {

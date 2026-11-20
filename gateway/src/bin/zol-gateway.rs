@@ -127,12 +127,31 @@ fn halt(cmd: HaltCmd) -> Result<(), BoxErr> {
     let cfg: zol_gateway::serve::ServeConfig = serde_json::from_str(&std::fs::read_to_string(config)?)?;
     let store = Store::open(cfg.store.to_str().ok_or("store path")?)?;
     let reason = store.meta("halt")?.map(|v| String::from_utf8_lossy(&v).into_owned());
-    match (cmd, reason) {
-        (_, None) => println!("{}: not halted", cfg.name),
-        (HaltCmd::Show { .. }, Some(r)) => println!("{}: halted: {r}", cfg.name),
-        (HaltCmd::Clear { .. }, Some(r)) => {
-            store.del_meta("halt")?;
-            println!("{}: cleared halt: {r}", cfg.name);
+    // An open chain disagreement (a pause that clears itself): height, then since (unix secs).
+    let paused = store.meta("disagree")?.filter(|v| v.len() == 12).map(|v| {
+        let h = u32::from_le_bytes(v[..4].try_into().unwrap());
+        let since = i64::from_le_bytes(v[4..].try_into().unwrap());
+        format!("chain disagreement at {h} since {since}")
+    });
+    match cmd {
+        HaltCmd::Show { .. } => {
+            match &reason {
+                Some(r) => println!("{}: halted: {r}", cfg.name),
+                None => println!("{}: not halted", cfg.name),
+            }
+            if let Some(p) = &paused {
+                println!("{}: paused: {p}", cfg.name);
+            }
+        }
+        HaltCmd::Clear { .. } => {
+            store.del_meta("disagree")?;
+            match reason {
+                Some(r) => {
+                    store.del_meta("halt")?;
+                    println!("{}: cleared halt: {r}", cfg.name);
+                }
+                None => println!("{}: not halted", cfg.name),
+            }
         }
     }
     Ok(())
