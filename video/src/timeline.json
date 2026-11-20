@@ -1,0 +1,31 @@
+{
+  "fps": 30,
+  "bpm": 120,
+  "beatsPerBar": 4,
+  "cuts": {
+    "75": {
+      "tailSecs": 1,
+      "scenes": [
+        ["twoWorlds", 3], ["pickOne", 3], ["assemble", 2], ["logo", 2],
+        ["passkey", 3], ["deposit", 3], ["credited", 2], ["flips", 4], ["withdraw", 2],
+        ["privacy", 4], ["paid", 2], ["developers", 4], ["end", 3]
+      ]
+    },
+    "60": {
+      "tailSecs": 2,
+      "scenes": [
+        ["twoWorlds", 3], ["pickOne", 3], ["assemble", 2], ["logo", 2],
+        ["deposit", 3], ["credited", 2], ["flips", 2], ["withdraw", 2],
+        ["privacy", 4], ["paid", 2], ["end", 4]
+      ]
+    },
+    "90": {
+      "tailSecs": 2,
+      "scenes": [
+        ["twoWorlds", 3], ["pickOne", 3], ["assemble", 2], ["logo", 2],
+        ["passkey", 3], ["deposit", 3], ["credited", 2], ["flips", 4], ["withdraw", 2],
+        ["privacy", 4], ["paid", 2], ["guarantees", 4], ["auction", 3], ["developers", 4], ["end", 3]
+      ]
+    }
+  }
+}

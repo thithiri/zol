@@ -1,0 +1,25 @@
+{
+  "name": "zol-motion-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio",
+    "music": "node scripts/placeholder-music.mjs",
+    "render:75": "remotion render ZolMotion75 out/zol-motion-75.mp4",
+    "render:60": "remotion render ZolMotion60 out/zol-motion-60.mp4",
+    "render:90": "remotion render ZolMotion90 out/zol-motion-90.mp4",
+    "render": "npm run render:75 && npm run render:60 && npm run render:90",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.544",
+    "@remotion/google-fonts": "^4.0.544",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "remotion": "^4.0.544"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.31",
+    "typescript": "^7.0.2"
+  }
+}
