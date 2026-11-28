@@ -1,5 +1,8 @@
 # Testnet beta host
 
+> Since 2026-11-28 the beta runs on Fly.io with no Zcash node: see [infra/fly](../fly/README.md).
+> This page describes the droplet it ran on before.
+
 The live configuration of the testnet beta's host (`zol.cash`, formerly `159-223-38-126.sslip.io`; Ubuntu 24.04), and its
 ops scripts. The runbook is [`docs/ops/testnet-deploy.md`](../../docs/ops/testnet-deploy.md).
 Configs holding keys or secrets aren't here: `serve.json`, `zcashd.toml`, `house.json` and the

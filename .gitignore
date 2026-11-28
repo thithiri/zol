@@ -13,3 +13,6 @@ web/dist-house/
 web/docs/
 __pycache__/
 web/zol-session.json
+# Fly deploy bundle: binaries and built pages are staged here, not committed.
+infra/fly/dist/
+infra/fly/.stage/

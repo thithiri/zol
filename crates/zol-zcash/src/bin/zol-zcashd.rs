@@ -502,6 +502,35 @@ async fn parse_ua(State(n): S, Query(q): Query<UaQ>) -> R<api::ParsedUa> {
     Ok(Json(api::ParsedUa { receiver: r.to_vec(), valid: c.valid, vault: c.vault }))
 }
 
+/// `POST /`: the two node JSON-RPC calls the house makes (`getblockcount`, and
+/// `getrawtransaction TXID 1` for a transaction's height), answered from this daemon's own
+/// view of the chain. The house's `zcashNode` can then point here, whether the daemon reads
+/// a node or a lightwalletd server.
+async fn node_rpc(State(n): S, Json(req): Json<serde_json::Value>) -> Json<serde_json::Value> {
+    let id = req.get("id").cloned().unwrap_or(serde_json::Value::Null);
+    let fail = |code: i64, msg: String| Json(serde_json::json!({"jsonrpc": "2.0", "id": id, "result": null, "error": {"code": code, "message": msg}}));
+    let done = |v: serde_json::Value| Json(serde_json::json!({"jsonrpc": "2.0", "id": id, "result": v, "error": null}));
+    match req.get("method").and_then(|m| m.as_str()) {
+        Some("getblockcount") => match n.client.get_block_count().await {
+            Ok(h) => done(serde_json::json!(h)),
+            Err(e) => fail(-1, e.to_string()),
+        },
+        Some("getrawtransaction") => {
+            let txid = req.pointer("/params/0").and_then(|t| t.as_str()).unwrap_or_default();
+            if hex32(txid).is_err() {
+                return fail(-8, "txid must be 32-byte hex".into());
+            }
+            match n.client.transaction_height(txid).await {
+                Ok(Some(Some(h))) => done(serde_json::json!({"txid": txid, "height": h})),
+                Ok(Some(None)) => done(serde_json::json!({"txid": txid})),
+                Ok(None) => fail(-5, "No such mempool or main chain transaction".into()),
+                Err(e) => fail(-1, e.to_string()),
+            }
+        }
+        m => fail(-32601, format!("method {} is not served here", m.unwrap_or("?"))),
+    }
+}
+
 async fn health(State(n): S) -> Json<serde_json::Value> {
     let (tip, err) = {
         let i = n.inner.lock().await;
@@ -1935,7 +1964,8 @@ async fn run() -> Result<(), String> {
         .route("/sign/commit", post(sign_commit))
         .route("/sign/share", post(sign_share))
         .route("/sign/aggregate", post(sign_aggregate))
-        .route("/health", get(health));
+        .route("/health", get(health))
+        .route("/", post(node_rpc));
     if node.dev.is_some() {
         app = app
             .route("/dev/genesis", post(dev_genesis))

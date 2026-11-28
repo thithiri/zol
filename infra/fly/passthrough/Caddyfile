@@ -1,0 +1,20 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+# Before the cutover: the Fly app passes every request to the droplet, so zol.cash can
+# point at Fly while the services still run there. Fly's proxy terminates TLS.
+http://www.zol.cash:8080 {
+	redir https://zol.cash{uri} 308
+}
+
+:8080 {
+	reverse_proxy https://159.223.38.126 {
+		header_up Host zol.cash
+		transport http {
+			tls_server_name zol.cash
+		}
+	}
+}

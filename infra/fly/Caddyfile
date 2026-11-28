@@ -1,0 +1,42 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+# Fly's proxy terminates TLS and forwards here. The routes are the droplet's
+# (infra/testnet/caddy/Caddyfile). It holds no secret: /solana goes to the house, which
+# keeps the RPC key in house.json.
+http://www.zol.cash:8080 {
+	redir https://zol.cash{uri} 308
+}
+
+:8080 {
+	encode gzip
+	# `route` keeps this order: operator traffic (/peer/*) is never proxied.
+	route {
+		@peer path */peer/*
+		respond @peer 404
+		handle_path /op0/* {
+			reverse_proxy 127.0.0.1:8700
+		}
+		handle_path /op1/* {
+			reverse_proxy 127.0.0.1:8701
+		}
+		handle_path /op2/* {
+			reverse_proxy 127.0.0.1:8702
+		}
+		handle /solana {
+			reverse_proxy 127.0.0.1:8790
+		}
+		handle /house/* {
+			reverse_proxy 127.0.0.1:8790
+		}
+		# Pages are rechecked on every visit; built assets have hashed names and never change.
+		@html path / *.html */
+		header @html Cache-Control "no-cache"
+		header /assets/* Cache-Control "public, max-age=31536000, immutable"
+		root * /var/www/zol
+		file_server
+	}
+}

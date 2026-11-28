@@ -730,8 +730,8 @@ impl Scanner {
             None => client.get_block_count().await?,
         };
         while self.next_height() <= target {
-            let raw = client.get_block_raw_by_height(self.next_height()).await?;
-            match self.ingest_block(&raw) {
+            let block = client.get_block_parsed(self.next_height(), &self.config.params).await?;
+            match self.ingest_parsed(&block) {
                 Ok(ev) => {
                     rep.blocks += 1;
                     rep.events.push(ev.clone());

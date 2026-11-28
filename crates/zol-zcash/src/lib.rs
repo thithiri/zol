@@ -18,6 +18,7 @@ pub mod genesis;
 pub mod head;
 pub mod keyfile;
 pub mod keys;
+pub mod lwd;
 pub mod node;
 /// The OS-seeded CSPRNG for orchard, pczt and zcash_primitives (rand_core 0.10).
 pub(crate) fn sys_rng() -> rand10::rngs::ThreadRng {

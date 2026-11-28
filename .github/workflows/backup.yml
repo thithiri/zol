@@ -1,0 +1,27 @@
+# The testnet beta's daily encrypted backup, in place of the droplet's zol-backup cron
+# job. It runs zol-backup inside the Fly machine: consistent copies of the SQLite stores
+# and everything under /home/zol/ops, encrypted with age to a recipient whose identity is
+# not on the machine, kept on the volume in /home/zol/ops/backups (the last 5). Fly also
+# snapshots the volume itself every day.
+#
+# Needs the secret FLY_API_TOKEN: a deploy token for the app,
+#   fly tokens create deploy --app zol-cash
+name: backup
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily, 03:17 UTC
+  workflow_dispatch:
+permissions: {}
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - name: Stop early without the token
+        run: '[ -n "$FLY_API_TOKEN" ] || { echo "set the FLY_API_TOKEN secret (see the top of this file)"; exit 1; }'
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Run zol-backup in the machine
+        run: |
+          flyctl ssh console --app zol-cash -C "sh -c 'RECIPIENT_FILE=/home/zol/ops/backup-recipient.txt OUT=/home/zol/ops/backups KEEP=5 /usr/local/bin/zol-backup'"

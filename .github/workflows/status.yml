@@ -1,0 +1,68 @@
+# The testnet beta's health check, every five minutes: the page, the three gateways and
+# the house, from outside. It takes the place of the droplet's zol-alert cron job.
+#
+# A run fails when something is wrong, and GitHub mails the repository's watchers. With
+# the secret NTFY_TOPIC set (the ntfy.sh topic the droplet used), a phone alert is sent
+# when the state changes: once when it breaks and once when it recovers.
+#
+# GitHub runs schedules only from the default branch, may start them late, and turns
+# them off after 60 days without activity in the repository.
+name: status
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+permissions:
+  actions: read
+concurrency:
+  group: status
+  cancel-in-progress: false
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITE: https://zol.cash
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check zol.cash
+        id: check
+        run: |
+          problems=()
+          get() { curl -s -m 20 --retry 2 --retry-delay 5 "$@"; }
+          [ "$(get -o /dev/null -w '%{http_code}' "$SITE/")" = 200 ] || problems+=("page: not 200")
+          for i in 0 1 2; do
+            h=$(get "$SITE/op$i/health" || true)
+            if ! echo "$h" | jq -e . >/dev/null 2>&1; then problems+=("op$i: no answer"); continue; fi
+            [ "$(echo "$h" | jq -r .ok)" = true ] || problems+=("op$i: not ok")
+            [ "$(echo "$h" | jq -r .halted)" = null ] || problems+=("op$i: halted: $(echo "$h" | jq -r .halted)")
+            [ "$(echo "$h" | jq -r .paused)" = null ] || echo "op$i is paused: $(echo "$h" | jq -r .paused)"
+          done
+          info=$(get "$SITE/house/info" || true)
+          if echo "$info" | jq -e .bankroll >/dev/null 2>&1; then
+            echo "house bankroll $(echo "$info" | jq -r .bankroll) zat, can play: $(echo "$info" | jq -r .can_play)"
+          else
+            problems+=("house: no answer")
+          fi
+          # Operator traffic must never be reachable from outside.
+          [ "$(get -o /dev/null -w '%{http_code}' "$SITE/op0/peer/x")" = 404 ] || problems+=("/op0/peer is reachable")
+          if [ ${#problems[@]} -eq 0 ]; then echo "healthy"; echo "state=ok" >> "$GITHUB_OUTPUT"; else
+            printf 'PROBLEM: %s\n' "${problems[@]}"
+            { echo "state=bad"; echo "text=$(IFS=';'; echo "${problems[*]}")"; } >> "$GITHUB_OUTPUT"
+          fi
+      - name: Alert when the state changes
+        if: always() && env.NTFY_TOPIC != ''
+        run: |
+          # The run before this one: only a change is worth a phone alert.
+          prev=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/status.yml/runs?status=completed&per_page=1" -q '.workflow_runs[0].conclusion' || echo unknown)
+          now=${{ steps.check.outputs.state == 'ok' && 'success' || 'failure' }}
+          [ "$prev" = "$now" ] && exit 0
+          if [ "$now" = failure ]; then
+            curl -s -m 20 -H "Title: ZOL testnet: problem" -H "Priority: high" -H "Tags: warning" -d "${{ steps.check.outputs.text }}" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null
+          elif [ "$prev" = failure ]; then
+            curl -s -m 20 -H "Title: ZOL testnet: recovered" -H "Priority: default" -H "Tags: white_check_mark" -d "all checks pass" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null
+          fi
+      - name: Fail the run when unhealthy
+        if: steps.check.outputs.state != 'ok'
+        run: exit 1
