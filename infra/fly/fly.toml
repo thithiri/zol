@@ -1,7 +1,11 @@
 # The ZOL testnet beta on Fly.io (zol.cash). Always exactly one machine: the operator
 # keys, gateway stores and scanner state are files on one volume, so deploy with
-# --ha=false and never scale above 1. It never sleeps: the scanners follow every block
-# and the gateways credit deposits and pay out.
+# --ha=false and never scale above 1.
+#
+# It stops when idle and starts on the next request, to save cost. Nothing follows the
+# chain while it is stopped, so a GitHub workflow wakes it every four hours
+# (.github/workflows/status.yml), and start.sh keeps it awake while the house has work
+# in hand. "stop", not "suspend": a resumed gateway would see a stale tip and halt.
 app = "zol-cash"
 primary_region = "sin"
 kill_signal = "SIGINT"
@@ -17,11 +21,18 @@ kill_timeout = 30
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "off"
+  auto_stop_machines = "stop"
   auto_start_machines = true
-  min_machines_running = 1
+  min_machines_running = 0
 
-# A payout proof peaked at about 1.6 GB on the droplet with the Zcash node beside it.
+[env]
+  # start.sh asks for this page to stay awake after start and while a table is open.
+  KEEP_AWAKE_URL = "https://zol.cash/house/info"
+  KEEP_AWAKE_SECS = "600"
+
+# Two shared CPUs and 1 GB. A full game with its payout proof fits in 1 GB (386 MB was
+# the least free). One shared CPU does not work: Fly throttled it and two of the three
+# operators stopped answering for minutes at a time.
 [[vm]]
   size = "shared-cpu-2x"
-  memory = "2gb"
+  memory = "1gb"

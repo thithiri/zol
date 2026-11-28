@@ -3,10 +3,11 @@
 // wallet), waits for the credit, plays the house, flips in the rollup and follows the
 // timeline to the Zcash payout. The payout address is the funding wallet and auto-exit is
 // on, so the TAZ goes back to it. Uses one of the house's daily grants and this address's
-// one per day. Run from web/:
+// one per day (FUND_VIA_FLY=zol-cash asks from inside the Fly machine instead). Run from web/:
 //   npx vite-node house/public-smoke.ts
 import { Buffer } from "buffer";
 (globalThis as any).Buffer ??= Buffer;
+import { execFileSync } from "node:child_process";
 import { Connection, PublicKey, Transaction } from "@solana/web3.js";
 import { Coinflip, decodeBalance, sendTx } from "../src/chain";
 import { prepareDeposit } from "../src/deposit";
@@ -47,7 +48,15 @@ out({ step: "player", session: me.toBase58(), early_depth: app.early_depth, bank
 const d = await prepareDeposit((app.operators ?? [`${HOST}/op0`]).map((u: string) => new Gateway(u)), APP, p, info.fund_me.address, 1_000_000n, true);
 const memo = Buffer.from(new URL(d.link.replace("zcash:", "zcash://x/")).searchParams.get("memo")!, "base64url").toString("utf8");
 const t0 = Date.now();
-const sent = await http(`${HOST}/house/fund`, { session: hex(p.publicKey), memo });
+// The faucet gives one grant per address per day. FUND_VIA_FLY=<app> asks the house from
+// inside its own Fly machine instead, which counts against the host's own address.
+const grant = { session: hex(p.publicKey), memo };
+const sent = process.env.FUND_VIA_FLY
+  ? JSON.parse(execFileSync("fly", ["ssh", "console", "--app", process.env.FUND_VIA_FLY, "-C",
+      `sh -c 'echo ${Buffer.from(JSON.stringify(grant)).toString("base64")} | base64 -d | curl -s -X POST -H content-type:application/json --data-binary @- http://127.0.0.1:8790/house/fund'`],
+      { encoding: "utf8" }).split("\n").filter((l) => l.startsWith("{")).pop()!)
+  : await http(`${HOST}/house/fund`, grant);
+if (!sent.txid) throw new Error(`the house did not send the deposit: ${JSON.stringify(sent)}`);
 out({ step: "house sent the deposit", txid: sent.txid });
 const gw = new Gateway(`${HOST}/op0`);
 let seen = false;

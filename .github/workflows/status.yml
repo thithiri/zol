@@ -1,5 +1,8 @@
-# The testnet beta's health check, every five minutes: the page, the three gateways and
-# the house, from outside. It takes the place of the droplet's zol-alert cron job.
+# The testnet beta's wake-up and health check, every four hours. The Fly machine stops
+# when idle (infra/fly/fly.toml), so nothing follows the chain between visits. This job
+# asks for the page, which starts the machine; keeps it awake for eight minutes, long
+# enough for the scanners to catch up and for the gateways to settle what is due; and then
+# checks the page, the three gateways and the house from outside.
 #
 # A run fails when something is wrong, and GitHub mails the repository's watchers. With
 # the secret NTFY_TOPIC set (the ntfy.sh topic the droplet used), a phone alert is sent
@@ -10,7 +13,7 @@
 name: status
 on:
   schedule:
-    - cron: "*/5 * * * *"
+    - cron: "7 */4 * * *" # every four hours
   workflow_dispatch:
 permissions:
   actions: read
@@ -20,12 +23,19 @@ concurrency:
 jobs:
   status:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     env:
       SITE: https://zol.cash
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Wake the machine and keep it awake
+        run: |
+          for i in $(seq 1 36); do
+            curl -s -m 20 "$SITE/op0/health" | jq -e .name >/dev/null 2>&1 && break
+            sleep 10
+          done
+          for i in $(seq 1 16); do curl -s -m 20 -o /dev/null "$SITE/house/info" || true; sleep 30; done
       - name: Check zol.cash
         id: check
         run: |
@@ -33,7 +43,14 @@ jobs:
           get() { curl -s -m 20 --retry 2 --retry-delay 5 "$@"; }
           [ "$(get -o /dev/null -w '%{http_code}' "$SITE/")" = 200 ] || problems+=("page: not 200")
           for i in 0 1 2; do
-            h=$(get "$SITE/op$i/health" || true)
+            # An operator that is building a proof can miss a check for a few minutes,
+            # more so on one CPU: only three minutes without an answer is a problem.
+            h=""
+            for try in $(seq 1 9); do
+              h=$(get "$SITE/op$i/health" || true)
+              echo "$h" | jq -e . >/dev/null 2>&1 && break
+              sleep 20
+            done
             if ! echo "$h" | jq -e . >/dev/null 2>&1; then problems+=("op$i: no answer"); continue; fi
             [ "$(echo "$h" | jq -r .ok)" = true ] || problems+=("op$i: not ok")
             [ "$(echo "$h" | jq -r .halted)" = null ] || problems+=("op$i: halted: $(echo "$h" | jq -r .halted)")

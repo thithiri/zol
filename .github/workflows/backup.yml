@@ -22,6 +22,13 @@ jobs:
       - name: Stop early without the token
         run: '[ -n "$FLY_API_TOKEN" ] || { echo "set the FLY_API_TOKEN secret (see the top of this file)"; exit 1; }'
       - uses: superfly/flyctl-actions/setup-flyctl@master
+      - name: Wake the machine
+        run: |
+          for i in $(seq 1 36); do
+            curl -s -m 20 https://zol.cash/op0/health | jq -e .name >/dev/null 2>&1 && exit 0
+            sleep 10
+          done
+          echo "zol.cash did not wake"; exit 1
       - name: Run zol-backup in the machine
         run: |
           flyctl ssh console --app zol-cash -C "sh -c 'RECIPIENT_FILE=/home/zol/ops/backup-recipient.txt OUT=/home/zol/ops/backups KEEP=5 /usr/local/bin/zol-backup'"
